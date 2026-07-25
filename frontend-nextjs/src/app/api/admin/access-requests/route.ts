@@ -1,23 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-
-// Mock database for development
-const mockAccessRequests: any[] = [
-  {
-    id: '1',
-    email: 'newuser@example.com',
-    requestedAt: new Date().toISOString(),
-    states: ['Tamil Nadu', 'Telangana'],
-    status: 'pending'
-  }
-];
+import { getAccessRequests, createAccessRequest } from '@/lib/mockDatabase';
 
 export async function GET() {
   try {
-    // In production, fetch from database
-    return NextResponse.json({ requests: mockAccessRequests });
+    const requests = await getAccessRequests();
+    return NextResponse.json({ requests });
   } catch (error) {
     return NextResponse.json(
-      { message: 'Error fetching access requests', error },
+      { message: 'Error fetching access requests', error: String(error) },
       { status: 500 }
     );
   }
@@ -26,7 +16,7 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { email, states } = body;
+    const { fullName, email, password, states } = body;
 
     if (!email) {
       return NextResponse.json(
@@ -35,18 +25,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const newRequest = {
-      id: Date.now().toString(),
+    const newRequest = await createAccessRequest({
+      fullName: fullName || email.split('@')[0],
       email,
-      states: states || [],
-      requestedAt: new Date().toISOString(),
-      status: 'pending'
-    };
-
-    mockAccessRequests.push(newRequest);
-
-    // In production, save to database
-    console.log('Created access request:', newRequest);
+      password: password || '',
+      requestedStates: states || [],
+    });
 
     return NextResponse.json(
       { message: 'Access request created successfully', request: newRequest },
@@ -54,7 +38,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (error) {
     return NextResponse.json(
-      { message: 'Error creating access request', error },
+      { message: 'Error creating access request', error: String(error) },
       { status: 500 }
     );
   }

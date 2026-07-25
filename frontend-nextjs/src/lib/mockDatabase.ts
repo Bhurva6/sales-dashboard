@@ -185,6 +185,34 @@ export async function approveAccessRequest(requestId: string) {
   };
 }
 
+export async function rejectAccessRequest(requestId: string) {
+  if (!supabase) {
+    const idx = inMemoryAccessRequests.findIndex(r => r.id === requestId);
+    if (idx === -1) throw new Error('Not found');
+    inMemoryAccessRequests[idx].status = 'rejected';
+    return inMemoryAccessRequests[idx];
+  }
+
+  const { data, error } = await supabase
+    .from('access_requests')
+    .update({ status: 'rejected' })
+    .eq('id', requestId)
+    .select('*')
+    .single();
+
+  if (error) throw error;
+
+  return {
+    id: data.id,
+    fullName: data.full_name,
+    email: data.email,
+    password: data.password,
+    requestedStates: data.requested_states || [],
+    status: data.status,
+    requestedAt: data.requested_at,
+  } as AccessRequest;
+}
+
 export async function getUsers(): Promise<User[]> {
   if (!supabase) return inMemoryUsers;
 
@@ -261,6 +289,7 @@ export default {
   getAccessRequests,
   createAccessRequest,
   approveAccessRequest,
+  rejectAccessRequest,
   getUsers,
   createUser,
   deleteUser,

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { mockUsers, type User } from '@/lib/mockDatabase';
+import { getUsers, type User } from '@/lib/mockDatabase';
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,7 +14,8 @@ export async function POST(request: NextRequest) {
     }
 
     // Find user by email or username
-    const user = mockUsers.find(
+    const users = await getUsers();
+    const user = users.find(
       (u: User) => u.email.toLowerCase() === email.toLowerCase() || u.username === email
     );
 
