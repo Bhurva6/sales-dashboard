@@ -2,6 +2,9 @@
 API Client for Avante Medicals and IOSPL endpoints
 Handles authentication and data fetching from external APIs
 """
+import os
+import threading
+import time
 import requests
 from typing import Dict, List, Any, Optional
 from datetime import datetime
@@ -9,20 +12,121 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Report responses are cached for this long. The year-over-year and
+# non-billing-dealer views fan out into many single-month/single-year calls that
+# overlap heavily across widgets, so without this the same window gets refetched
+# repeatedly on every dashboard render.
+REPORT_CACHE_TTL = int(os.environ.get("AVANTE_CACHE_TTL", "300"))
+
 class AvanteAPIClient:
     """Client for Avante Medicals API"""
-    
-    BASE_URL = "http://avantemedicals.com/API/api.php"
-    
+
+    BASE_URL = os.environ.get(
+        "AVANTE_API_URL",
+        "https://order.avantemedicals.com/API/api.php",
+    )
+
     CREDENTIALS = {
-        "username": "u2vp8kb",
-        "password": "asdftuy#$%78@!"
+        "username": os.environ.get("AVANTE_API_USERNAME", "u2vp8kb"),
+        "password": os.environ.get("AVANTE_API_PASSWORD", "asdftuy#$%78@!"),
     }
-    
+
     # Default date range
     DEFAULT_START_DATE = "01-01-2025"
     DEFAULT_END_DATE = "31-12-2025"
-    
+
+    # Cached bearer token from ?action=login. The JWT lives ~15 minutes, so
+    # rather than tracking expiry we retry once on 401 and re-login.
+    _token: Optional[str] = None
+
+    # (action, start, end) -> (fetched_at, response). Guarded by _cache_lock
+    # because Flask serves requests on multiple threads.
+    _cache: Dict[tuple, tuple] = {}
+    _cache_lock = threading.Lock()
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        """Drop all cached report responses"""
+        with cls._cache_lock:
+            cls._cache.clear()
+
+    @classmethod
+    def login(cls, force: bool = False) -> Optional[str]:
+        """
+        Fetch a bearer token via ?action=login.
+
+        Returns the token, or None if authentication failed.
+        """
+        if cls._token and not force:
+            return cls._token
+
+        try:
+            response = requests.post(
+                f"{cls.BASE_URL}?action=login",
+                json=cls.CREDENTIALS,
+                timeout=30,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except (requests.exceptions.RequestException, ValueError) as e:
+            logger.error(f"❌ Login failed: {str(e)}")
+            return None
+
+        if data.get("status") != "success" or not data.get("token"):
+            logger.error(f"❌ Login rejected: {data.get('status')}")
+            return None
+
+        cls._token = data["token"]
+        logger.info("✅ Obtained API token")
+        return cls._token
+
+    @classmethod
+    def _post_report(cls, action: str, start_date: str, end_date: str) -> Dict[str, Any]:
+        """
+        POST a report action with bearer auth, re-authenticating once on 401.
+
+        Successful responses are cached for REPORT_CACHE_TTL seconds.
+
+        Raises requests.exceptions.RequestException on failure.
+        """
+        cache_key = (action, start_date, end_date)
+        now = time.time()
+
+        with cls._cache_lock:
+            cached = cls._cache.get(cache_key)
+            if cached and now - cached[0] < REPORT_CACHE_TTL:
+                return cached[1]
+
+        url = f"{cls.BASE_URL}?action={action}"
+        payload = {"startdate": start_date, "enddate": end_date}
+
+        for attempt in range(2):
+            token = cls.login(force=attempt > 0)
+            if not token:
+                raise requests.exceptions.RequestException("Unable to authenticate")
+
+            response = requests.post(
+                url,
+                json=payload,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=90,
+            )
+
+            # Token expired mid-flight: drop it and retry once.
+            if response.status_code == 401 and attempt == 0:
+                logger.info("Token expired, re-authenticating")
+                cls._token = None
+                continue
+
+            response.raise_for_status()
+            data = response.json()
+
+            with cls._cache_lock:
+                cls._cache[cache_key] = (time.time(), data)
+            return data
+
+        raise requests.exceptions.RequestException("Authentication retry exhausted")
+
     @classmethod
     def get_avante_sales(cls, start_date: Optional[str] = None, end_date: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -39,18 +143,7 @@ class AvanteAPIClient:
         end_date = end_date or cls.DEFAULT_END_DATE
         
         try:
-            # Action goes in URL, data in POST body
-            url = f"{cls.BASE_URL}?action=get_sales_report"
-            payload = {
-                "startdate": start_date,
-                "enddate": end_date,
-                **cls.CREDENTIALS
-            }
-            
-            response = requests.post(url, json=payload, timeout=60)
-            response.raise_for_status()
-            
-            data = response.json()
+            data = cls._post_report("get_sales_report", start_date, end_date)
             logger.info(f"✅ Avante sales data fetched successfully for {start_date} to {end_date}")
             return data
             
@@ -77,18 +170,7 @@ class AvanteAPIClient:
         end_date = end_date or cls.DEFAULT_END_DATE
         
         try:
-            # Action goes in URL, data in POST body
-            url = f"{cls.BASE_URL}?action=get_iospl_sales_report"
-            payload = {
-                "startdate": start_date,
-                "enddate": end_date,
-                **cls.CREDENTIALS
-            }
-            
-            response = requests.post(url, json=payload, timeout=60)
-            response.raise_for_status()
-            
-            data = response.json()
+            data = cls._post_report("get_iospl_sales_report", start_date, end_date)
             logger.info(f"✅ IOSPL sales data fetched successfully for {start_date} to {end_date}")
             return data
             

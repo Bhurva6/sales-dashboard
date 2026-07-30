@@ -3,6 +3,7 @@ Flask Integration Module for Next.js Frontend
 Dashboard application entry point
 """
 import os
+from datetime import datetime, timedelta
 from flask import Flask, send_from_directory, request, jsonify
 from flask_cors import CORS
 from frontend_integration import setup_nextjs_frontend
@@ -292,6 +293,223 @@ def setup_api_endpoints(app):
         except Exception as e:
             return jsonify([]), 500
     
+    def _fetch_sales(mode, start_date, end_date):
+        """Fetch raw sales rows for either dashboard mode"""
+        if mode == 'avante':
+            api_response = AvanteAPIClient.get_avante_sales(start_date, end_date)
+        else:
+            api_response = AvanteAPIClient.get_iospl_sales(start_date, end_date)
+        report_data = api_response.get('report_data')
+        return report_data if isinstance(report_data, list) else []
+
+    # How many months back to look when hunting for a dealer's last invoice
+    LAST_BILLING_LOOKBACK_MONTHS = 18
+
+    def _month_bounds(anchor, months_back):
+        """First and last day of the month `months_back` months before `anchor`"""
+        month_index = anchor.year * 12 + (anchor.month - 1) - months_back
+        year, month = divmod(month_index, 12)
+        first = datetime(year, month + 1, 1)
+        if month == 11:
+            last = datetime(year + 1, 1, 1) - timedelta(days=1)
+        else:
+            last = datetime(year, month + 2, 1) - timedelta(days=1)
+        return first, last
+
+    def _last_billing_months(mode, anchor, dealer_names):
+        """
+        Find each dealer's most recent billing month.
+
+        Upstream rows carry no transaction date, so the only way to place a sale
+        in time is to ask for a narrow window. We walk backwards one month at a
+        time and stop early once every dealer is accounted for. Resolution is
+        therefore a month, not a day -- the returned date is the last day of the
+        month in which the dealer last billed.
+        """
+        pending = set(dealer_names)
+        found = {}
+
+        for months_back in range(LAST_BILLING_LOOKBACK_MONTHS):
+            if not pending:
+                break
+
+            month_start, month_end = _month_bounds(anchor, months_back)
+            if month_start > anchor:
+                continue
+
+            try:
+                rows = _fetch_sales(
+                    mode,
+                    month_start.strftime('%d-%m-%Y'),
+                    min(month_end, anchor).strftime('%d-%m-%Y'),
+                )
+            except Exception:
+                # A single bad month shouldn't sink the whole table
+                continue
+
+            for row in rows:
+                name = row.get('comp_nm')
+                if name not in pending:
+                    continue
+                try:
+                    if float(row.get('SV') or 0) <= 0:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                found[name] = min(month_end, anchor)
+                pending.discard(name)
+
+        return found
+
+    @app.route('/api/<mode>/comparative-analysis', methods=['GET'])
+    def get_comparative_analysis(mode):
+        """
+        Get sales rows for the comparative analysis table, tagged by year.
+
+        The upstream rows carry no date, so a single call over a multi-year range
+        comes back with no way to tell the years apart. Instead we query each year
+        separately (clamped to the requested range) and stamp a 'year' field on
+        every row. The frontend groups on that.
+        """
+        if mode not in ('avante', 'iospl'):
+            return jsonify({'status': 'error', 'message': 'Unknown mode', 'report_data': []}), 404
+
+        start_date = request.args.get('start_date', '01-01-2025')
+        end_date = request.args.get('end_date', '31-12-2025')
+
+        try:
+            start = datetime.strptime(start_date, '%d-%m-%Y')
+            end = datetime.strptime(end_date, '%d-%m-%Y')
+        except ValueError:
+            return jsonify({
+                'status': 'error',
+                'message': 'Dates must be DD-MM-YYYY',
+                'report_data': []
+            }), 400
+
+        if end < start:
+            start, end = end, start
+
+        try:
+            tagged_rows = []
+            years = []
+
+            for year in range(start.year, end.year + 1):
+                # Clip each calendar year to the requested window
+                window_start = max(start, datetime(year, 1, 1))
+                window_end = min(end, datetime(year, 12, 31))
+
+                rows = _fetch_sales(
+                    mode,
+                    window_start.strftime('%d-%m-%Y'),
+                    window_end.strftime('%d-%m-%Y'),
+                )
+
+                years.append(str(year))
+                for row in rows:
+                    tagged_rows.append({**row, 'year': str(year)})
+
+            return jsonify({
+                'status': 'success',
+                'report_data': tagged_rows,
+                'years': years,
+                'count': len(tagged_rows)
+            })
+        except Exception as e:
+            return jsonify({
+                'status': 'error',
+                'message': str(e),
+                'report_data': []
+            }), 500
+
+    @app.route('/api/<mode>/non-billing-dealers', methods=['GET'])
+    def get_non_billing_dealers(mode):
+        """
+        Get dealers who billed in the preceding period but not in the current one.
+
+        Compares the requested window against the equally-long window immediately
+        before it. Dealers whose sales dropped are returned worst-decline first.
+        """
+        if mode not in ('avante', 'iospl'):
+            return jsonify([]), 404
+
+        start_date = request.args.get('start_date', '01-01-2025')
+        end_date = request.args.get('end_date', '31-12-2025')
+
+        try:
+            start = datetime.strptime(start_date, '%d-%m-%Y')
+            end = datetime.strptime(end_date, '%d-%m-%Y')
+        except ValueError:
+            return jsonify([]), 400
+
+        # Preceding window of the same length, ending the day before this one starts
+        span = end - start
+        prev_end = start - timedelta(days=1)
+        prev_start = prev_end - span
+
+        try:
+            current_rows = _fetch_sales(mode, start_date, end_date)
+            previous_rows = _fetch_sales(
+                mode,
+                prev_start.strftime('%d-%m-%Y'),
+                prev_end.strftime('%d-%m-%Y'),
+            )
+        except Exception:
+            return jsonify([]), 500
+
+        def totals_by_dealer(rows):
+            totals = {}
+            for row in rows:
+                name = row.get('comp_nm')
+                if not name:
+                    continue
+                entry = totals.setdefault(name, {
+                    'sales': 0.0,
+                    'city': row.get('city', '').strip(),
+                    'state': row.get('state', ''),
+                })
+                try:
+                    entry['sales'] += float(row.get('SV') or 0)
+                except (TypeError, ValueError):
+                    pass
+            return totals
+
+        current = totals_by_dealer(current_rows)
+        previous = totals_by_dealer(previous_rows)
+
+        declining = {}
+        for name, prev in previous.items():
+            prev_sales = prev['sales']
+            if prev_sales <= 0:
+                continue
+
+            curr_sales = current.get(name, {}).get('sales', 0.0)
+            if curr_sales >= prev_sales:
+                continue
+
+            declining[name] = {
+                'dealer_name': name,
+                'city': prev['city'],
+                'state': prev['state'],
+                'previous_period_sales': round(prev_sales, 2),
+                'current_period_sales': round(curr_sales, 2),
+                'decline_percentage': round((prev_sales - curr_sales) / prev_sales * 100, 2),
+            }
+
+        last_billed = _last_billing_months(mode, end, declining.keys())
+        for name, entry in declining.items():
+            billed_on = last_billed.get(name)
+            if billed_on:
+                entry['last_billing_date'] = billed_on.strftime('%d-%m-%Y')
+                entry['days_since_last_billing'] = max((end - billed_on).days, 0)
+
+        dealers = sorted(
+            declining.values(),
+            key=lambda d: d['decline_percentage'],
+            reverse=True,
+        )
+        return jsonify(dealers)
+
     @app.route('/api/login', methods=['POST'])
     def login():
         """Handle login requests"""

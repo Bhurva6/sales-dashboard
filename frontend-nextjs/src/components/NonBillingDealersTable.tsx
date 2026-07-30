@@ -65,9 +65,11 @@ const NonBillingDealersTable: React.FC<NonBillingDealersTableProps> = ({
         const formattedEndDate = endDate || '';
         
         // This would be the API call when available
-        const API_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost' 
-          ? 'http://localhost:5000' 
-          : '';
+        // See the note in src/app/page.tsx
+        const API_BASE = process.env.NEXT_PUBLIC_API_URL
+          || (typeof window !== 'undefined' && window.location.hostname === 'localhost'
+            ? 'http://localhost:5000'
+            : '');
         
         const apiEndpoint = dashboardMode === 'avante' ? 'avante' : 'iospl';
         

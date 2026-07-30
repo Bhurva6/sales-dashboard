@@ -34,3 +34,4 @@ Thumbs.db
 *.xlsx
 *.xls
 !combined_dummy.xlsx
+certs-with-zscaler.pem
