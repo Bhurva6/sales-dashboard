@@ -41,11 +41,8 @@ interface ComparativeAnalysisTableProps {
 
 type SortDirection = 'asc' | 'desc' | null;
 
-// API base URL - see the note in src/app/page.tsx
-const API_BASE = process.env.NEXT_PUBLIC_API_URL
-  || (typeof window !== 'undefined' && window.location.hostname === 'localhost'
-    ? 'http://localhost:5000'
-    : '');
+// Same-origin: the API is served by this app. See the note in src/app/page.tsx
+const API_BASE = '';
 
 // Helper function to format dates for API (DD-MM-YYYY)
 const formatDateForAPI = (dateStr: string): string => {

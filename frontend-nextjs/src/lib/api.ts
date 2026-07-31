@@ -1,6 +1,7 @@
 import axios, { AxiosInstance } from 'axios';
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
+// Same-origin: the dashboard API is served by this app at /api/<mode>/<resource>
+const API_BASE_URL = '';
 
 export const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,

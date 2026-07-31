@@ -18,13 +18,10 @@ import NonBillingDealersTable from '@/components/NonBillingDealersTable';
 import ComparativeAnalysisTable from '@/components/ComparativeAnalysisTable';
 
 
-// API base URL. In production the Flask backend lives on its own host, so
-// NEXT_PUBLIC_API_URL must point at it; falls back to localhost in dev and to
-// same-origin if neither applies.
-const API_BASE = process.env.NEXT_PUBLIC_API_URL
-  || (typeof window !== 'undefined' && window.location.hostname === 'localhost'
-    ? 'http://localhost:5000'
-    : '');
+// The dashboard API is served by this same Next.js app (src/app/api/[mode]),
+// so every request is same-origin. Deliberately no configuration: dev and
+// production behave identically with nothing to set up.
+const API_BASE = '';
 
 // Helper function to format dates for API (DD-MM-YYYY)
 const formatDateForAPI = (dateStr: string): string => {
