@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUsers, type User } from '@/lib/mockDatabase';
+import {
+  SESSION_COOKIE,
+  createSessionToken,
+  sessionCookieOptions,
+} from '@/lib/session';
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,8 +39,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Successful login
-    return NextResponse.json({
+    if (user.status !== 'active') {
+      return NextResponse.json(
+        { error: 'This account is not active. Contact an administrator.' },
+        { status: 403 }
+      );
+    }
+
+    // Successful login. The signed cookie is what the middleware checks --
+    // client state alone would leave the API readable to anyone.
+    const response = NextResponse.json({
       success: true,
       user: {
         id: user.id,
@@ -47,6 +60,18 @@ export async function POST(request: NextRequest) {
       },
       message: 'Login successful!',
     });
+
+    response.cookies.set(
+      SESSION_COOKIE,
+      await createSessionToken({
+        username: user.username,
+        role: user.role,
+        allowedStates: user.allowedStates ?? [],
+      }),
+      sessionCookieOptions,
+    );
+
+    return response;
 
   } catch (error) {
     console.error('Error during login:', error);

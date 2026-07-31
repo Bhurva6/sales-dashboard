@@ -18,9 +18,17 @@ export default function Header({ onToggleSidebar }: HeaderProps) {
   const setDashboardMode = useDashboardStore((state) => state.setDashboardMode);
   const [showAccessManagement, setShowAccessManagement] = React.useState(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Clear the server session too -- dropping client state alone would leave
+    // the cookie valid and the dashboard still reachable.
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Fall through: still clear local state and leave the page
+    }
     logout();
     router.push('/login');
+    router.refresh();
   };
 
   const handleAccessManagement = () => {

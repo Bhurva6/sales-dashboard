@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState, FormEvent } from 'react';
+import React, { useState, FormEvent, Suspense } from 'react';
 import { useAuthStore } from '@/lib/store';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, UserPlus, Mail, Lock, User, MapPin } from 'lucide-react';
 
-export default function AuthPage() {
+function AuthPageContent() {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,10 +19,7 @@ export default function AuthPage() {
   const [loading, setLoading] = useState(false);
   const { setCredentials } = useAuthStore();
   const router = useRouter();
-
-  // Superadmin credentials
-  const SUPERADMIN_USERNAME = 'u2vp8kb';
-  const SUPERADMIN_PASSWORD = 'asdftuy#$%78@!';
+  const searchParams = useSearchParams();
 
   const ALL_STATES = [
     'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -44,27 +41,30 @@ export default function AuthPage() {
     setLoading(true);
 
     try {
-      // Check if credentials match superadmin
-      if (email === SUPERADMIN_USERNAME && password === SUPERADMIN_PASSWORD) {
-        // Login as admin with all states access
-        setCredentials(email, password, 'admin', ALL_STATES);
-        router.push('/dashboard');
-      } else {
-        // Try to authenticate with backend
-        const response = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password })
-        });
+      // Credentials are only ever checked on the server, which issues the
+      // signed session cookie the middleware enforces.
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password })
+      });
 
-        if (response.ok) {
-          const data = await response.json();
-          setCredentials(email, password, data.role || 'user', data.states || []);
-          router.push('/dashboard');
-        } else {
-          const errorData = await response.json();
-          setError(errorData.message || 'Invalid credentials. Please try again.');
-        }
+      const data = await response.json();
+
+      if (response.ok) {
+        setCredentials(
+          data.user?.username || email,
+          '',
+          data.user?.role || 'user',
+          data.user?.allowedStates?.length ? data.user.allowedStates : ALL_STATES
+        );
+
+        // Return the user to whatever they were trying to reach
+        const next = searchParams.get('next');
+        router.push(next && next.startsWith('/') ? next : '/');
+        router.refresh();
+      } else {
+        setError(data.error || 'Invalid credentials. Please try again.');
       }
     } catch (err) {
       setError('Login failed. Please try again.');
@@ -389,9 +389,6 @@ export default function AuthPage() {
                   Sign up here
                 </button>
               </p>
-              <p className="text-xs text-gray-500 mt-4">
-                Demo: Use u2vp8kb / asdftuy#$%78@! for admin access
-              </p>
             </div>
           )}
 
@@ -411,5 +408,23 @@ export default function AuthPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * useSearchParams needs a Suspense boundary, otherwise this page cannot be
+ * prerendered at build time.
+ */
+export default function AuthPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-indigo-600 to-purple-700">
+          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-white" />
+        </div>
+      }
+    >
+      <AuthPageContent />
+    </Suspense>
   );
 }
