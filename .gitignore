@@ -35,3 +35,13 @@ Thumbs.db
 *.xls
 !combined_dummy.xlsx
 certs-with-zscaler.pem
+.vercel
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+npm-debug.log*
+.pnpm-debug.log*
