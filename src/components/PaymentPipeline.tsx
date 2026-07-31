@@ -1,3 +1,19 @@
+/**
+ * NOT WIRED INTO THE DASHBOARD -- DO NOT MOUNT AS-IS.
+ *
+ * The ERP sales report returns only cust_id, id, comp_nm, city, state,
+ * parent_category, category_name, meta_keyword, SQ and SV. It carries no
+ * payment status, no due date and no invoice number.
+ *
+ * Every payment status, days-overdue figure and invoice reference below is
+ * therefore invented (assignPaymentStatus, Math.random) and attached to real
+ * dealer names and real revenue, with nothing on screen marking it as sample
+ * data. That reads as a genuine receivables report and would send someone
+ * chasing a debt that does not exist.
+ *
+ * Kept only so the layout can be revived once the backend exposes real payment
+ * data. Replace the generated fields with API values before rendering it again.
+ */
 'use client';
 
 import React, { useState, useMemo } from 'react';

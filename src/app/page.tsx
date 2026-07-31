@@ -12,7 +12,6 @@ import {
 } from '@/components/Charts';
 import { ChartModal, ClickableChartWrapper, ChartConfig } from '@/components/ChartModal';
 import IndiaMap from '@/components/IndiaMap';
-import PaymentPipeline from '@/components/PaymentPipeline';
 import { DealerDrillDownWrapper } from '@/components/DealerDrillDownChart';
 import NonBillingDealersTable from '@/components/NonBillingDealersTable';
 import ComparativeAnalysisTable from '@/components/ComparativeAnalysisTable';
@@ -153,9 +152,16 @@ const MiniMetricCard: React.FC<{
   change?: string;
   positive?: boolean;
 }> = ({ title, value, change, positive }) => (
-  <div className="bg-gray-50 p-4 rounded-lg border border-gray-100">
+  <div className="bg-gray-50 p-4 rounded-lg border border-gray-100 min-w-0">
     <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{title}</p>
-    <p className="text-lg font-bold text-gray-900 mt-1">{value}</p>
+    {/* Dealer, state and category names are long enough to spill out of the
+        card, so clip them and keep the full text in the tooltip */}
+    <p
+      className="text-lg font-bold text-gray-900 mt-1 truncate"
+      title={typeof value === 'string' ? value : undefined}
+    >
+      {value}
+    </p>
     {change && (
       <p className={`text-xs mt-1 ${positive ? 'text-green-600' : 'text-red-600'}`}>
         {positive ? '↑' : '↓'} {change}
@@ -954,17 +960,12 @@ export default function DashboardPage() {
           />
         </div>
 
-        {/* Payment Pipeline - Kanban Board */}
-        <div className="grid grid-cols-1 gap-6">
-          <PaymentPipeline
-            salesData={rawDealerData}
-            title={`💳 ${dashboardMode === 'avante' ? 'Avante' : 'IOSPL'} Payment Pipeline`}
-            loading={loading}
-            hideInnovative={hideInnovative}
-            hideAvante={hideAvante}
-            dashboardMode={dashboardMode}
-          />
-        </div>
+        {/* Payment Pipeline is intentionally not rendered. The ERP sales report
+            returns no payment status, due date or invoice information, so the
+            component invented all of it (see the note at the top of
+            PaymentPipeline.tsx). Showing fabricated overdue amounts next to real
+            dealer names is worse than showing nothing. Restore this block once
+            the backend exposes real payment data. */}
 
         {/* Data Tables Section */}
         <div className="grid grid-cols-1 gap-6">
@@ -979,9 +980,11 @@ export default function DashboardPage() {
           />
 
           {/* Non-Billing Dealers Table */}
-          <NonBillingDealersTable 
-            loading={loading} 
+          <NonBillingDealersTable
+            loading={loading}
             dashboardMode={dashboardMode}
+            startDate={startDate}
+            endDate={endDate}
             hideInnovative={hideInnovative}
             hideAvante={hideAvante}
           />

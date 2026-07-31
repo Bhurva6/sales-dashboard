@@ -37,13 +37,38 @@ export const DealerDrillDownChart: React.FC<DealerDrillDownChartProps> = ({
   // Calculate total sales for percentage calculation
   const totalSales = dealerData.reduce((sum, dealer) => sum + (dealer.total_sales || 0), 0);
 
-  // Prepare dealer distribution data
-  const dealerDistributionData = dealerData.map(dealer => ({
-    name: dealer.dealer_name?.substring(0, 20) || 'Unknown',
-    value: dealer.total_sales || 0,
-    percentage: totalSales > 0 ? ((dealer.total_sales || 0) / totalSales) * 100 : 0,
-    dealerId: dealer.dealer_name
-  }));
+  // Prepare dealer distribution data. There can be hundreds of dealers, and one
+  // slice each renders as a solid ring of hairlines, so keep the largest and
+  // roll the rest into a single "Other" slice.
+  const MAX_DEALER_SLICES = 12;
+
+  const allDealerSlices = [...dealerData]
+    .sort((a, b) => (b.total_sales || 0) - (a.total_sales || 0))
+    .map(dealer => ({
+      name: dealer.dealer_name?.substring(0, 20) || 'Unknown',
+      value: dealer.total_sales || 0,
+      percentage: totalSales > 0 ? ((dealer.total_sales || 0) / totalSales) * 100 : 0,
+      dealerId: dealer.dealer_name
+    }));
+
+  const dealerDistributionData = (() => {
+    if (allDealerSlices.length <= MAX_DEALER_SLICES) return allDealerSlices;
+
+    const head = allDealerSlices.slice(0, MAX_DEALER_SLICES - 1);
+    const tail = allDealerSlices.slice(MAX_DEALER_SLICES - 1);
+    const otherValue = tail.reduce((sum, slice) => sum + slice.value, 0);
+
+    return [
+      ...head,
+      {
+        name: `Other (${tail.length})`,
+        value: otherValue,
+        percentage: totalSales > 0 ? (otherValue / totalSales) * 100 : 0,
+        // No dealerId: the aggregate slice is not drillable
+        dealerId: undefined as string | undefined,
+      },
+    ];
+  })();
 
   // Get product distribution for selected dealer
   const getDealerProductData = (dealerName: string) => {

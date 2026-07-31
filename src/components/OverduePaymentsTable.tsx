@@ -1,3 +1,13 @@
+/**
+ * NOT WIRED INTO THE DASHBOARD -- DO NOT MOUNT AS-IS.
+ *
+ * The ERP sales report carries no payment, due-date or contact information, so
+ * the overdue amounts, days-overdue values, invoice numbers, last-payment dates
+ * and phone numbers below are all fabricated from Math.random() and attached to
+ * real dealer names. See the same note in PaymentPipeline.tsx.
+ *
+ * Replace the generated fields with API values before rendering it.
+ */
 'use client';
 
 import React, { useState, useMemo } from 'react';
