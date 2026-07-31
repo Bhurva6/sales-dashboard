@@ -37,6 +37,43 @@ const formatTooltipValue = (value: number): string => {
   return `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+// Slices below this share of the total get no outside label, otherwise the
+// labels collide into an unreadable fan.
+const MIN_LABELLED_SHARE = 0.03;
+
+// Dealer and product lists run to hundreds of entries. Rendering one slice each
+// produces a solid ring of hairlines, so keep the largest few and roll the tail
+// into a single "Other" slice.
+const groupSmallSlices = (
+  data: any[],
+  dataKey: string,
+  nameKey: string,
+  maxSlices: number,
+): any[] => {
+  if (!data || data.length <= maxSlices) return data;
+
+  const sorted = [...data].sort(
+    (a, b) => (Number(b[dataKey]) || 0) - (Number(a[dataKey]) || 0),
+  );
+  const head = sorted.slice(0, maxSlices - 1);
+  const tail = sorted.slice(maxSlices - 1);
+
+  const otherTotal = tail.reduce((sum, item) => sum + (Number(item[dataKey]) || 0), 0);
+  if (otherTotal <= 0) return head;
+
+  return [
+    ...head,
+    { [nameKey]: `Other (${tail.length})`, [dataKey]: otherTotal, __isOther: true },
+  ];
+};
+
+// Long dealer and product names wrap onto three lines and overlap their
+// neighbours on a category axis, so clip them to a single line.
+const truncateLabel = (value: any, max = 22): string => {
+  const text = String(value ?? '');
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+};
+
 interface ChartProps {
   data: any[];
   title?: string;
@@ -86,15 +123,16 @@ export const RevenueBarChart: React.FC<ChartProps> = ({
     <div className="w-full h-80 bg-white p-4 rounded-lg shadow-sm border border-gray-200">
       <h3 className="text-lg font-semibold mb-4 text-gray-900">{title}</h3>
       <ResponsiveContainer width="100%" height="85%">
-        <BarChart data={data} margin={{ top: 5, right: 30, left: 10, bottom: 60 }}>
+        <BarChart data={data} margin={{ top: 5, right: 30, left: 10, bottom: 5 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-          <XAxis 
-            dataKey={xKey} 
-            tick={{ fill: '#374151', fontSize: 10 }} 
-            angle={-45} 
-            textAnchor="end" 
-            interval={0}
-            height={60}
+          {/* XAxis height reserves the space for rotated labels */}
+          <XAxis
+            dataKey={xKey}
+            tick={{ fill: '#374151', fontSize: 10 }}
+            angle={-45}
+            textAnchor="end"
+            height={95}
+            tickFormatter={(value) => truncateLabel(value, 16)}
           />
           <YAxis tickFormatter={formatIndianNumber} tick={{ fill: '#374151', fontSize: 12 }} />
           <Tooltip formatter={(value: number) => formatTooltipValue(value)} />
@@ -123,14 +161,16 @@ export const HorizontalBarChart: React.FC<ChartProps> = ({
     <div className="w-full h-96 bg-white p-4 rounded-lg shadow-sm border border-gray-200">
       <h3 className="text-lg font-semibold mb-4 text-gray-900">{title}</h3>
       <ResponsiveContainer width="100%" height="85%">
-        <BarChart data={data} layout="vertical" margin={{ top: 5, right: 30, left: 100, bottom: 5 }}>
+        <BarChart data={data} layout="vertical" margin={{ top: 5, right: 30, left: 10, bottom: 5 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
           <XAxis type="number" tickFormatter={formatIndianNumber} tick={{ fill: '#374151', fontSize: 12 }} />
-          <YAxis 
-            type="category" 
-            dataKey={xKey} 
-            tick={{ fill: '#374151', fontSize: 11 }} 
-            width={95}
+          <YAxis
+            type="category"
+            dataKey={xKey}
+            tick={{ fill: '#374151', fontSize: 11 }}
+            tickFormatter={(value) => truncateLabel(value, 24)}
+            width={180}
+            interval={0}
           />
           <Tooltip formatter={(value: number) => formatTooltipValue(value)} />
           <Bar dataKey={yKey} fill="#6366f1" radius={[0, 4, 4, 0]}>
@@ -144,37 +184,46 @@ export const HorizontalBarChart: React.FC<ChartProps> = ({
   );
 };
 
-export const RevenuePieChart: React.FC<{ data: any[]; title?: string; loading?: boolean; dataKey: string; nameKey: string }> = ({
+export const RevenuePieChart: React.FC<{ data: any[]; title?: string; loading?: boolean; dataKey: string; nameKey: string; maxSlices?: number }> = ({
   data,
   title = 'Revenue Distribution',
   loading,
   dataKey,
   nameKey,
+  maxSlices = 8,
 }) => {
   if (loading) return <ChartLoader title={title} />;
   if (!data || data.length === 0) return <ChartEmpty title={title} />;
 
-  const total = data.reduce((sum, item) => sum + (item[dataKey] || 0), 0);
+  const sliceData = groupSmallSlices(data, dataKey, nameKey, maxSlices);
 
   return (
     <div className="w-full h-80 bg-white p-4 rounded-lg shadow-sm border border-gray-200">
       <h3 className="text-lg font-semibold mb-4 text-gray-900">{title}</h3>
       <ResponsiveContainer width="100%" height="85%">
-        <PieChart>
-          <Pie 
-            data={data} 
-            dataKey={dataKey} 
-            nameKey={nameKey} 
-            cx="50%" 
-            cy="50%" 
+        {/* Wide side margins so outside labels have somewhere to sit */}
+        <PieChart margin={{ top: 8, right: 90, bottom: 8, left: 90 }}>
+          <Pie
+            data={sliceData}
+            dataKey={dataKey}
+            nameKey={nameKey}
+            cx="50%"
+            cy="50%"
             innerRadius={40}
-            outerRadius={80} 
+            outerRadius={80}
             paddingAngle={2}
-            label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(1)}%`}
-            labelLine={{ stroke: '#374151' }}
+            label={({ name, percent }) =>
+              percent >= MIN_LABELLED_SHARE
+                ? `${truncateLabel(name, 18)}: ${(percent * 100).toFixed(1)}%`
+                : ''
+            }
+            labelLine={{ stroke: '#9ca3af' }}
           >
-            {data.map((entry, index) => (
-              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+            {sliceData.map((entry, index) => (
+              <Cell
+                key={`cell-${index}`}
+                fill={entry.__isOther ? '#9ca3af' : COLORS[index % COLORS.length]}
+              />
             ))}
           </Pie>
           <Tooltip formatter={(value: number) => formatTooltipValue(value)} />
@@ -279,13 +328,23 @@ export const ComposedChartComponent: React.FC<{ data: any[]; title?: string; xKe
     <div className="w-full h-80 bg-white p-4 rounded-lg shadow-sm border border-gray-200">
       <h3 className="text-lg font-semibold mb-4 text-gray-900">{title}</h3>
       <ResponsiveContainer width="100%" height="85%">
-        <ComposedChart data={data} margin={{ top: 5, right: 30, left: 10, bottom: 60 }}>
+        <ComposedChart data={data} margin={{ top: 5, right: 30, left: 10, bottom: 5 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-          <XAxis dataKey={xKey} tick={{ fill: '#374151', fontSize: 10 }} angle={-45} textAnchor="end" />
+          {/* height reserves room for the rotated labels, so the container margin
+              stays small. No interval={0} -- let recharts drop labels rather
+              than overlap them when the card is narrow. */}
+          <XAxis
+            dataKey={xKey}
+            tick={{ fill: '#374151', fontSize: 10 }}
+            angle={-45}
+            textAnchor="end"
+            height={95}
+            tickFormatter={(value) => truncateLabel(value, 16)}
+          />
           <YAxis yAxisId="left" tickFormatter={formatIndianNumber} tick={{ fill: '#374151', fontSize: 12 }} />
           <YAxis yAxisId="right" orientation="right" tick={{ fill: '#374151', fontSize: 12 }} />
           <Tooltip formatter={(value: number, name: string) => [name === barKey ? formatTooltipValue(value) : value.toLocaleString(), name]} />
-          <Legend />
+          <Legend verticalAlign="top" height={28} />
           <Bar yAxisId="left" dataKey={barKey} fill="#6366f1" radius={[4, 4, 0, 0]} name="Revenue" />
           <Line yAxisId="right" type="monotone" dataKey={lineKey} stroke="#f97316" strokeWidth={2} name="Quantity" />
         </ComposedChart>

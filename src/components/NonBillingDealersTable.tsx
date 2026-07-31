@@ -18,11 +18,33 @@ interface NonBillingDealersTableProps {
   title?: string;
   loading?: boolean;
   dashboardMode?: 'avante' | 'iospl';
+  startDate?: string;
+  endDate?: string;
   hideInnovative?: boolean;
   hideAvante?: boolean;
 }
 
 type TimeFilter = 'week' | 'month' | 'quarter' | 'year';
+
+// The API also returns DD-MM-YYYY, which Date() cannot parse -- passing it
+// straight to new Date() renders "Invalid Date"
+const formatApiDateForDisplay = (dateStr?: string): string => {
+  if (!dateStr) return 'Never';
+  const [day, month, year] = dateStr.split('-');
+  if (!day || !month || !year) return 'Never';
+  const date = new Date(Number(year), Number(month) - 1, Number(day));
+  return Number.isNaN(date.getTime()) ? 'Never' : date.toLocaleDateString();
+};
+
+// The API takes DD-MM-YYYY; the date inputs and store hold YYYY-MM-DD
+const formatDateForAPI = (dateStr: string): string => {
+  if (!dateStr) return '';
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return '';
+  const day = String(date.getDate()).padStart(2, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${day}-${month}-${date.getFullYear()}`;
+};
 
 // Helper functions for dealer filtering
 const isInnovativeDealer = (dealerName: string): boolean => {
@@ -37,6 +59,8 @@ const NonBillingDealersTable: React.FC<NonBillingDealersTableProps> = ({
   title = "🚫 Non-Billing Dealers",
   loading = false,
   dashboardMode = 'iospl',
+  startDate: startDateProp = '',
+  endDate: endDateProp = '',
   hideInnovative = false,
   hideAvante = false
 }) => {
@@ -48,37 +72,43 @@ const NonBillingDealersTable: React.FC<NonBillingDealersTableProps> = ({
   const [sortBy, setSortBy] = useState<'name' | 'decline' | 'days' | 'city'>('decline');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   
-  // Local date range state
-  const [startDate, setStartDate] = useState('');
-  const [endDate, setEndDate] = useState('');
+  // Local date range, seeded from the dashboard-wide range and overridable by
+  // this table's own date inputs
+  const [startDate, setStartDate] = useState(startDateProp);
+  const [endDate, setEndDate] = useState(endDateProp);
 
-  // Mock data for demonstration - in real app, this would come from API
+  useEffect(() => {
+    setStartDate(startDateProp);
+  }, [startDateProp]);
+
+  useEffect(() => {
+    setEndDate(endDateProp);
+  }, [endDateProp]);
+
   useEffect(() => {
     if (loading) return;
 
-    // TODO: Replace with API call when endpoint is available
-    // For now, fetch from API or display empty state
     const loadData = async () => {
       try {
-        // Format dates for API call if available
-        const formattedStartDate = startDate || '';
-        const formattedEndDate = endDate || '';
-        
-        // This would be the API call when available
+        const formattedStartDate = formatDateForAPI(startDate);
+        const formattedEndDate = formatDateForAPI(endDate);
+
         // Same-origin: the API is served by this app
         const API_BASE = '';
 
         const apiEndpoint = dashboardMode === 'avante' ? 'avante' : 'iospl';
-        
-        if (formattedStartDate && formattedEndDate && API_BASE) {
-          const response = await fetch(`${API_BASE}/api/${apiEndpoint}/non-billing-dealers?start_date=${formattedStartDate}&end_date=${formattedEndDate}&period=${timeFilter}`);
-          if (response.ok) {
-            const data = await response.json();
-            setDealers(data || []);
-          }
-        } else {
+
+        if (!formattedStartDate || !formattedEndDate) {
           setDealers([]);
+          return;
         }
+
+        const response = await fetch(`${API_BASE}/api/${apiEndpoint}/non-billing-dealers?start_date=${formattedStartDate}&end_date=${formattedEndDate}&period=${timeFilter}`);
+        if (!response.ok) {
+          throw new Error(`API error: ${response.status}`);
+        }
+        const data = await response.json();
+        setDealers(Array.isArray(data) ? data : []);
       } catch (error) {
         console.error('Error loading non-billing dealers:', error);
         setDealers([]);
@@ -338,7 +368,7 @@ const NonBillingDealersTable: React.FC<NonBillingDealersTableProps> = ({
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm text-gray-900">
-                      {dealer.last_billing_date ? new Date(dealer.last_billing_date).toLocaleDateString() : 'Never'}
+                      {formatApiDateForDisplay(dealer.last_billing_date)}
                     </div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
