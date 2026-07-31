@@ -41,10 +41,8 @@ interface ComparativeAnalysisTableProps {
 
 type SortDirection = 'asc' | 'desc' | null;
 
-// API base URL
-const API_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost' 
-  ? 'http://localhost:5000' 
-  : '';
+// Same-origin: the API is served by this app. See the note in src/app/page.tsx
+const API_BASE = '';
 
 // Helper function to format dates for API (DD-MM-YYYY)
 const formatDateForAPI = (dateStr: string): string => {
@@ -126,19 +124,6 @@ export const ComparativeAnalysisTable: React.FC<ComparativeAnalysisTableProps> =
         const formattedStartDate = formatDateForAPI(localStartDate);
         const formattedEndDate = formatDateForAPI(localEndDate);
         
-        // Determine available years based on date range
-        const currentYear = new Date().getFullYear();
-        const startYear = startDate ? new Date(startDate).getFullYear() : currentYear - 4;
-        const endYearDate = endDate ? new Date(endDate).getFullYear() : currentYear;
-        
-        const years: string[] = [];
-        for (let year = endYearDate; year >= Math.max(startYear, endYearDate - 4); year--) {
-          years.push(year.toString());
-        }
-        
-        setAvailableYears(years);
-        setSelectedYears(years.slice(0, Math.min(2, years.length))); // Default to first 2 years
-        
         console.log(`📊 Fetching comparative analysis data for ${apiEndpoint}...`);
         
         // Fetch comparative analysis data from API
@@ -155,7 +140,18 @@ export const ComparativeAnalysisTable: React.FC<ComparativeAnalysisTableProps> =
         // Handle API response structure
         const apiData = apiResponse.report_data || apiResponse.data || [];
         console.log('✅ Comparative analysis data loaded:', apiData.length, 'records');
-        
+
+        // The API stamps each row with the year it came from, and reports which
+        // years the range covered. Newest first so the default selection is the
+        // two most recent years.
+        const years: string[] = (apiResponse.years && apiResponse.years.length
+          ? [...apiResponse.years]
+          : Array.from(new Set(apiData.map((row: any) => String(row.year)))).filter(Boolean) as string[]
+        ).sort((a: string, b: string) => Number(b) - Number(a));
+
+        setAvailableYears(years);
+        setSelectedYears(years.slice(0, Math.min(2, years.length)));
+
         // Group data by dealer and year for year-wise comparison
         const groupedByDealer: { [key: string]: ComparativeDataRow } = {};
         
@@ -182,9 +178,10 @@ export const ComparativeAnalysisTable: React.FC<ComparativeAnalysisTableProps> =
             };
           }
           
-          // Extract year from current date or use current year
-          const year = new Date().getFullYear().toString();
-          
+          // Year is stamped on each row by the API, since the upstream sales
+          // rows carry no date of their own
+          const year = String(row.year || new Date().getFullYear());
+
           // Accumulate quantity and value
           const quantity = parseFloat(row.SQ || '0') || 0;
           const value = parseFloat(row.SV || '0') || 0;

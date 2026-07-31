@@ -1,5 +1,7 @@
 {
-  "version": 2,
-  "buildCommand": "pip install -r requirements.txt",
-  "outputDirectory": "."
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "npm install",
+  "buildCommand": "next build",
+  "outputDirectory": ".next"
 }

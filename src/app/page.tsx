@@ -18,10 +18,10 @@ import NonBillingDealersTable from '@/components/NonBillingDealersTable';
 import ComparativeAnalysisTable from '@/components/ComparativeAnalysisTable';
 
 
-// API base URL - empty for same-origin requests in production, localhost for dev
-const API_BASE = typeof window !== 'undefined' && window.location.hostname === 'localhost' 
-  ? 'http://localhost:5000' 
-  : '';
+// The dashboard API is served by this same Next.js app (src/app/api/[mode]),
+// so every request is same-origin. Deliberately no configuration: dev and
+// production behave identically with nothing to set up.
+const API_BASE = '';
 
 // Helper function to format dates for API (DD-MM-YYYY)
 const formatDateForAPI = (dateStr: string): string => {
