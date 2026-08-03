@@ -10,7 +10,7 @@
  * Without them it falls back to a per-process array, which on Vercel means each
  * serverless instance keeps its own copy: a signup handled by one instance is
  * invisible to the admin list served by another. Usable for local development,
- * not for production. See supabase/schema.sql.
+ * not for production. See supabase/migrations/.
  *
  * Password hashes never leave this module. Callers authenticate through
  * verifyCredentials rather than reading a hash and comparing it themselves.

@@ -71,11 +71,50 @@ another. The admin modal shows a warning when it is running unconfigured.
 To make it real:
 
 1. Create a Supabase project.
-2. SQL Editor → run `supabase/schema.sql`.
-3. Set the environment variables below.
-4. Sign up through the dashboard, then promote yourself with
-   `update public.users set role = 'admin', allowed_states = '{}' where email = '...';`
-   and delete the placeholder `admin@example.com` row.
+2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel.
+3. Add `SUPABASE_DB_URL` to the repository's Actions secrets and run the
+   **Supabase migrations** workflow (see below).
+4. Bootstrap the first admin (see below).
+
+## Migrations
+
+`supabase/migrations/` is applied by `.github/workflows/supabase-migrations.yml`,
+which runs on push to `main` when a migration changes, and can be run by hand
+from the Actions tab.
+
+It needs one repository secret, `SUPABASE_DB_URL`. Take the **session pooler**
+string from Supabase (Project Settings → Database → Connection string → Session
+pooler). Two things bite here:
+
+- The direct connection is IPv6-only and GitHub-hosted runners cannot reach it.
+  That is the usual cause of a job hanging on connect.
+- The CLI requires the string to be percent-encoded, so a password containing
+  `@`, `#`, `/`, `?` or `:` must be escaped (`#` → `%23`, and so on).
+
+Vercel deploys off the same push and does not wait for this job, so a migration
+and the code that needs it land in parallel. For a change the new code depends
+on, run the workflow manually first and merge afterwards.
+
+Adding a migration: create `supabase/migrations/<UTC timestamp>_<name>.sql`.
+They apply in filename order and each is recorded, so a file that has already
+run is never re-applied — edit-in-place will not take effect, add a new file.
+
+## The first admin
+
+No admin is seeded. A placeholder row with an unusable hash only looks like a
+working account, so bootstrapping is deliberate: sign up through `/login`, which
+writes a proper bcrypt hash, then promote that request in the SQL Editor.
+
+```sql
+insert into public.users (email, username, password_hash, full_name, role, allowed_states)
+select email, split_part(email, '@', 1), password_hash, full_name, 'admin', '{}'
+from public.access_requests
+where email = 'you@example.com';
+
+update public.access_requests set status = 'approved' where email = 'you@example.com';
+```
+
+After that, approve everyone else from the dashboard's Access Management screen.
 
 ## Environment
 
@@ -84,6 +123,7 @@ To make it real:
 | `AUTH_SECRET` | yes | Session cookie signing key |
 | `SUPABASE_URL` | for persistence | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | for persistence | Service-role key. Server only — never expose to the browser |
+| `SUPABASE_DB_URL` | for migrations | GitHub Actions secret, not a Vercel variable. Session-pooler connection string |
 | `ADMIN_EMAIL` / `ADMIN_USERNAME` / `ADMIN_PASSWORD` | no | Overrides the seeded admin used by the in-memory fallback |
 | `AVANTE_API_URL` / `AVANTE_API_USERNAME` / `AVANTE_API_PASSWORD` | no | ERP service account; defaults are in `src/lib/erpApi.ts` |
 | `AVANTE_CACHE_TTL` | no | Seconds to cache ERP reports, default 300 |
