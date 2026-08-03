@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { X, Plus, Trash2, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { INDIAN_STATES, toDisplayState } from '@/lib/states';
 
 interface User {
   id: string;
@@ -28,20 +29,17 @@ interface AccessManagementModalProps {
   onClose: () => void;
 }
 
-const ALL_STATES = [
-  'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
-  'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand',
-  'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur',
-  'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab',
-  'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
-  'Uttar Pradesh', 'Uttarakhand', 'West Bengal'
-];
+// Granted in the ERP's own spelling (upper case) so the server-side filter
+// matches; shown title-cased.
+const ALL_STATES = INDIAN_STATES;
 
 export default function AccessManagementModal({ isOpen, onClose }: AccessManagementModalProps) {
   const [activeTab, setActiveTab] = useState<'users' | 'requests'>('users');
   const [users, setUsers] = useState<User[]>([]);
   const [accessRequests, setAccessRequests] = useState<AccessRequest[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [durable, setDurable] = useState(true);
 
   // Form states for adding new user
   const [newUserEmail, setNewUserEmail] = useState('');
@@ -60,36 +58,23 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
     }
   }, [isOpen]);
 
+  // Both lists show only what the server returns. They used to fall back to
+  // hardcoded sample users and requests when the call failed, which made an
+  // outage look like a populated account list.
   const loadUsers = async () => {
     setLoading(true);
+    setError('');
     try {
       const response = await fetch('/api/admin/users');
-      if (response.ok) {
-        const data = await response.json();
-        setUsers(data.users || []);
-      } else {
-        // Mock data for development
-        setUsers([
-          {
-            id: '1',
-            email: 'user1@example.com',
-            role: 'user',
-            states: ['Maharashtra', 'Karnataka'],
-            createdAt: new Date().toISOString(),
-            status: 'active'
-          },
-          {
-            id: '2',
-            email: 'user2@example.com',
-            role: 'user',
-            states: ['Delhi', 'Uttar Pradesh'],
-            createdAt: new Date().toISOString(),
-            status: 'active'
-          }
-        ]);
-      }
-    } catch (error) {
-      console.error('Error loading users:', error);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const data = await response.json();
+      setUsers(data.users || []);
+      setDurable(data.durable !== false);
+    } catch (err) {
+      console.error('Error loading users:', err);
+      setUsers([]);
+      setError('Could not load users.');
     } finally {
       setLoading(false);
     }
@@ -97,55 +82,19 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
 
   const loadAccessRequests = async () => {
     try {
-      // First try to get sign-up requests from the auth/signup endpoint
-      const signupResponse = await fetch('/api/auth/signup');
-      if (signupResponse.ok) {
-        const signupData = await signupResponse.json();
-        const signupRequests = (signupData.accessRequests || []).map((req: any) => ({
-          id: req.id,
-          email: req.email,
-          fullName: req.fullName,
-          requestedAt: req.requestedAt,
-          requestedStates: req.requestedStates,
-          status: req.status
-        }));
-        
-        // Also try to get access requests from the admin endpoint
-        const adminResponse = await fetch('/api/admin/access-requests');
-        const adminData = adminResponse.ok ? await adminResponse.json() : { requests: [] };
-        const adminRequests = adminData.requests || [];
-        
-        // Combine both sources (remove duplicates by email)
-        const requestMap = new Map();
-        [...signupRequests, ...adminRequests].forEach(req => {
-          requestMap.set(req.email, req);
-        });
-        const allRequests = Array.from(requestMap.values());
-        
-        console.log('Loaded access requests:', allRequests);
-        setAccessRequests(allRequests);
-      } else {
-        // Fallback: just try admin endpoint
-        const response = await fetch('/api/admin/access-requests');
-        if (response.ok) {
-          const data = await response.json();
-          setAccessRequests(data.requests || []);
-        } else {
-          // Mock data for development
-          setAccessRequests([
-            {
-              id: '1',
-              email: 'newuser@example.com',
-              requestedAt: new Date().toISOString(),
-              requestedStates: ['Tamil Nadu', 'Telangana'],
-              status: 'pending'
-            }
-          ]);
-        }
-      }
-    } catch (error) {
-      console.error('Error loading access requests:', error);
+      // Sign-up requests and admin-created requests land in the same table, so
+      // this one endpoint covers both. /api/auth/signup is write-only -- it is
+      // reachable without a session, and listing requests there would expose
+      // every applicant's name, email and requested states.
+      const response = await fetch('/api/admin/access-requests');
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const data = await response.json();
+      setAccessRequests(data.requests || []);
+    } catch (err) {
+      console.error('Error loading access requests:', err);
       setAccessRequests([]);
+      setError('Could not load access requests.');
     }
   };
 
@@ -154,6 +103,11 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
 
     if (!newUserEmail || !newUserPassword || selectedStates.length === 0) {
       alert('Please fill all fields and select at least one state');
+      return;
+    }
+
+    if (newUserPassword.length < 8) {
+      alert('Password must be at least 8 characters long');
       return;
     }
 
@@ -338,6 +292,21 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-6">
+          {error && (
+            <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+              {error}
+            </div>
+          )}
+
+          {!durable && (
+            <div className="mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-sm">
+              <strong>No database configured.</strong> Accounts and access requests are
+              kept in memory only: they are lost on restart and are not shared between
+              server instances. Set <code>SUPABASE_URL</code> and{' '}
+              <code>SUPABASE_SERVICE_ROLE_KEY</code> to store them for real.
+            </div>
+          )}
+
           {activeTab === 'users' && (
             <div className="space-y-4">
               {/* Add User Button */}
@@ -371,7 +340,8 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
                       value={newUserPassword}
                       onChange={(e) => setNewUserPassword(e.target.value)}
                       className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      placeholder="••••••••"
+                      placeholder="At least 8 characters"
+                      minLength={8}
                       required
                     />
                   </div>
@@ -401,7 +371,7 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
                               }}
                               className="w-full text-left px-4 py-2 hover:bg-blue-50 transition-colors text-sm"
                             >
-                              {state}
+                              {toDisplayState(state)}
                             </button>
                           ))}
                         </div>
@@ -415,7 +385,7 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
                           key={state}
                           className="bg-blue-100 text-blue-700 px-3 py-1 rounded-full text-sm flex items-center gap-2"
                         >
-                          {state}
+                          {toDisplayState(state)}
                           <button
                             type="button"
                             onClick={() => setSelectedStates(selectedStates.filter(s => s !== state))}
@@ -492,7 +462,7 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
                                   key={state}
                                   className="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs"
                                 >
-                                  {state}
+                                  {toDisplayState(state)}
                                 </span>
                               ))}
                               {((user.allowedStates || user.states) || []).length > 2 && (
@@ -573,7 +543,7 @@ export default function AccessManagementModal({ isOpen, onClose }: AccessManagem
                                   key={state}
                                   className="bg-blue-100 text-blue-700 px-3 py-1 rounded text-xs"
                                 >
-                                  {state}
+                                  {toDisplayState(state)}
                                 </span>
                               ))}
                             </div>

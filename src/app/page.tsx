@@ -283,7 +283,6 @@ export default function DashboardPage() {
     // Check if we need to apply filters
     const shouldFilterInnovative = dashboardMode === 'avante' && hideInnovative;
     const shouldFilterAvante = dashboardMode === 'iospl' && hideAvante;
-    const hasStateRestrictions = allowedStates && allowedStates.length > 0;
 
     if (shouldFilterInnovative) {
       console.log('🔍 Applying Innovative filter to Avante dashboard');
@@ -374,34 +373,12 @@ export default function DashboardPage() {
       filteredStats = { ...originalRawStats };
     }
 
-    // Apply state-based filtering if user has state restrictions
-    if (hasStateRestrictions) {
-      console.log('🔍 Applying state-based filter - allowedStates:', allowedStates);
-      
-      // Filter states to only allowed ones
-      filteredStates = filteredStates.filter(state => 
-        allowedStates.includes(state.state || '')
-      );
-
-      // Filter cities to only those in allowed states
-      filteredCities = filteredCities.filter(city => 
-        allowedStates.includes(city.state || '')
-      );
-
-      // Recalculate stats from filtered states/cities
-      const totalRevenue = filteredStates.reduce((sum, s) => sum + (s.total_sales || 0), 0);
-      const totalQuantity = filteredStates.reduce((sum, s) => sum + (s.total_quantity || 0), 0);
-      const totalDealerCount = new Set(filteredCities.map(c => c.city)).size; // Approx dealer count
-      
-      filteredStats = {
-        total_revenue: totalRevenue,
-        total_quantity: totalQuantity,
-        total_dealers: totalDealerCount,
-        total_products: filteredCategories.length
-      };
-      
-      console.log('✅ Applied state filter - states:', filteredStates.length, 'cities:', filteredCities.length);
-    }
+    // State restrictions are applied server-side, in /api/<mode>/<resource>,
+    // against the state grant carried on the session cookie. Everything that
+    // arrives here is already scoped to the signed-in user, so there is nothing
+    // left to filter -- and re-filtering here used to do damage: it compared
+    // title-cased grants against the ERP's upper-case names (so nothing ever
+    // matched) and rebuilt total_dealers from a count of cities.
 
     // Set all filtered data at once
     setRawDealerData(filteredDealers);

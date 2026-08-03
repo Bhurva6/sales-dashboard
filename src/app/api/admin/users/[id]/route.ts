@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteUser } from '@/lib/mockDatabase';
+import { deleteUser } from '@/lib/userStore';
 
 export async function DELETE(
   request: NextRequest,
