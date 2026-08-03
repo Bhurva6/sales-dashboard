@@ -29,6 +29,7 @@ import {
   parseApiDate,
 } from '@/lib/erpApi';
 import { SESSION_COOKIE, verifySessionToken } from '@/lib/session';
+import { buildStateFilter, isUnrestricted } from '@/lib/states';
 
 // Upstream is live data and each request can fan out into several ERP calls
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,42 @@ const MODES: Mode[] = ['avante', 'iospl'];
 
 const DEFAULT_START = '01-01-2025';
 const DEFAULT_END = '31-12-2025';
+
+/** Resources whose success shape is a bare array, not an object. */
+const LIST_RESOURCES = [
+  'dealer-performance',
+  'state-performance',
+  'category-performance',
+  'city-performance',
+  'non-billing-dealers',
+];
+
+/**
+ * An error or empty result in the shape the caller expects.
+ *
+ * The list resources are read straight into an array by the widgets, so handing
+ * them an error object turns a 401 into a TypeError further down the page.
+ */
+function emptyResponse(resource: string, status: number, message?: string) {
+  if (LIST_RESOURCES.includes(resource)) {
+    return NextResponse.json([], { status });
+  }
+
+  return NextResponse.json(
+    {
+      status: status === 200 ? 'success' : 'error',
+      ...(message ? { message } : {}),
+      data: [],
+      report_data: [],
+      count: 0,
+      total_revenue: 0,
+      total_quantity: 0,
+      total_dealers: 0,
+      total_products: 0,
+    },
+    { status },
+  );
+}
 
 export async function GET(
   request: NextRequest,
@@ -56,10 +93,19 @@ export async function GET(
   );
 
   if (!session) {
-    return NextResponse.json({ status: 'error', message: 'Authentication required' }, { status: 401 });
+    return emptyResponse(resource, 401, 'Authentication required');
   }
 
   const allowedStates = session.allowedStates;
+
+  // An empty grant means unrestricted, and only an admin is entitled to that.
+  // On anyone else it means the grant is missing -- a row written before states
+  // existed, or one whose values all normalized away -- so serve nothing rather
+  // than everything.
+  if (!isUnrestricted(session.role, allowedStates) && buildStateFilter(allowedStates) === null) {
+    console.warn(`Refusing ${resource}: session for "${session.username}" carries no states`);
+    return emptyResponse(resource, 200);
+  }
 
   const searchParams = request.nextUrl.searchParams;
   const startDate = searchParams.get('start_date') || DEFAULT_START;
@@ -136,23 +182,7 @@ export async function GET(
     const message = error instanceof Error ? error.message : String(error);
     console.error(`❌ /api/${mode}/${resource}:`, message);
 
-    // Match the shapes the widgets expect on failure: the list endpoints read
-    // response.json() straight into an array
-    const listResources = [
-      'dealer-performance',
-      'state-performance',
-      'category-performance',
-      'city-performance',
-      'non-billing-dealers',
-    ];
-    if (listResources.includes(resource)) {
-      return NextResponse.json([], { status: 500 });
-    }
-
-    return NextResponse.json(
-      { status: 'error', message, data: [], report_data: [] },
-      { status: 500 },
-    );
+    return emptyResponse(resource, 500, message);
   }
 }
 

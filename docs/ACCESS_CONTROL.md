@@ -9,7 +9,7 @@ returns the whole country. It also sends no CORS headers, so the browser cannot
 call it at all. Both facts mean the Next.js server sits in the middle, and that
 is where access control has to live.
 
-```
+```text
 browser ──► Next.js middleware ──► /api/<mode>/<resource> ──► ERP
             (is there a session?)   (cut to the session's states)
 ```

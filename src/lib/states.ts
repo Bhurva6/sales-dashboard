@@ -70,10 +70,13 @@ export function toDisplayState(value: string): string {
 }
 
 /**
- * An empty allow-list means unrestricted.
+ * An empty allow-list means unrestricted, so callers must decide who is
+ * entitled to that before calling.
  *
  * Admins are stored with `allowedStates: []`, and that is the only way to
- * express "all states" -- a user with no states granted should not be created.
+ * express "all states". An empty list on a non-admin means the grant is
+ * missing, not unlimited -- see isUnrestricted, which the data API uses to
+ * refuse those rather than serving them everything.
  */
 export function buildStateFilter(allowedStates: string[] | undefined | null) {
   if (!allowedStates || allowedStates.length === 0) return null;
@@ -83,6 +86,21 @@ export function buildStateFilter(allowedStates: string[] | undefined | null) {
   if (allowed.size === 0) return null;
 
   return allowed;
+}
+
+/**
+ * Whether this session is entitled to unfiltered data.
+ *
+ * Only admins are. A non-admin with an empty grant has no states, not every
+ * state: the row could have been written before grants existed, or its values
+ * could all have normalized away. Treating that as "unrestricted" hands out the
+ * whole country, so it fails closed instead.
+ */
+export function isUnrestricted(
+  role: string | undefined,
+  allowedStates: string[] | undefined | null,
+): boolean {
+  return role === 'admin' && buildStateFilter(allowedStates) === null;
 }
 
 /** True when `state` falls inside the allow-list (or there is no list). */

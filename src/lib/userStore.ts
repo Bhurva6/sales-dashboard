@@ -64,6 +64,18 @@ function warnIfEphemeral() {
 export const hashPassword = (password: string) =>
   bcrypt.hash(password, BCRYPT_ROUNDS);
 
+/**
+ * A real hash of a value nobody can supply, used to burn the same time a
+ * genuine comparison would when the account does not exist.
+ *
+ * Built on first use rather than at import, so an unauthenticated request does
+ * not pay for it during a cold start.
+ */
+let decoyHash: Promise<string> | null = null;
+const timingDecoyHash = () => (decoyHash ??= hashPassword(
+  'no account matches this password',
+));
+
 const cleanStates = (states: unknown): string[] =>
   (Array.isArray(states) ? states : [])
     .map(normalizeState)
@@ -84,7 +96,15 @@ const memory = ((globalThis as any).__dashboardUserStore ??= {
   accessRequests: [] as StoredAccessRequest[],
   users: [] as StoredUser[],
   seeded: null as Promise<void> | null,
+  nextId: 1,
 });
+
+/**
+ * Ids must not carry the email: they end up in logs, and this endpoint is
+ * reachable without a session. A counter rather than array length, so ids stay
+ * unique after a delete.
+ */
+const nextMemoryId = (prefix: string) => `${prefix}-${memory.nextId++}`;
 
 const memoryAccessRequests: StoredAccessRequest[] = memory.accessRequests;
 const memoryUsers: StoredUser[] = memory.users;
@@ -187,7 +207,7 @@ export async function createAccessRequest(payload: {
   if (!supabase) {
     await seedMemoryAdmin();
     const request: StoredAccessRequest = {
-      id: `req-${memoryAccessRequests.length + 1}-${email}`,
+      id: nextMemoryId('req'),
       fullName: payload.fullName,
       email,
       passwordHash,
@@ -234,8 +254,12 @@ export async function approveAccessRequest(
     if (!request) throw new Error('Access request not found');
 
     request.status = 'approved';
-    const user: StoredUser = {
-      id: `user-${memoryUsers.length + 1}-${request.email}`,
+
+    // Approving twice must not create a second account -- see the upsert on the
+    // Supabase path below
+    const existing = memoryUsers.find((u) => u.email === request.email);
+    const user: StoredUser = existing ?? {
+      id: nextMemoryId('user'),
       email: request.email,
       username: request.email.split('@')[0],
       passwordHash: request.passwordHash,
@@ -245,7 +269,15 @@ export async function approveAccessRequest(
       createdAt: new Date().toISOString(),
       status: 'active',
     };
-    memoryUsers.push(user);
+
+    if (existing) {
+      existing.passwordHash = request.passwordHash;
+      existing.allowedStates = request.requestedStates;
+      existing.status = 'active';
+    } else {
+      memoryUsers.push(user);
+    }
+
     return { request: publicRequest(request), user: publicUser(user) };
   }
 
@@ -257,18 +289,25 @@ export async function approveAccessRequest(
 
   if (readError) throw new Error(`Access request not found: ${readError.message}`);
 
+  // The insert and the status update are two round trips with no transaction
+  // between them, so an approval that fails halfway leaves a user row behind
+  // with the request still pending. Upserting on email makes the retry an
+  // update instead of a duplicate insert or a unique-constraint failure.
   const { data: userRow, error: insertError } = await supabase
     .from('users')
-    .insert([
-      {
-        email: requestRow.email,
-        username: requestRow.email.split('@')[0],
-        password_hash: requestRow.password_hash,
-        full_name: requestRow.full_name,
-        role: 'user',
-        allowed_states: cleanStates(requestRow.requested_states),
-      },
-    ])
+    .upsert(
+      [
+        {
+          email: requestRow.email,
+          username: requestRow.email.split('@')[0],
+          password_hash: requestRow.password_hash,
+          full_name: requestRow.full_name,
+          role: 'user',
+          allowed_states: cleanStates(requestRow.requested_states),
+        },
+      ],
+      { onConflict: 'email' },
+    )
     .select('*')
     .single();
 
@@ -351,9 +390,12 @@ export async function verifyCredentials(
       candidate.username.toLowerCase() === needle,
   );
 
-  // Compare against a dummy hash when the account is missing, so a bad email
-  // and a bad password take the same amount of time.
-  const hash = user?.passwordHash || '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
+  // Compare against a real hash when the account is missing, so a bad email
+  // costs the same as a bad password. It has to be a genuine bcrypt hash:
+  // bcryptjs length-checks the digest and returns false immediately for
+  // anything that is not 60 characters, which would make a missing account
+  // return in microseconds while a real one takes ~100ms.
+  const hash = user?.passwordHash || (await timingDecoyHash());
   const matches = await bcrypt.compare(password, hash).catch(() => false);
 
   if (!user || !matches) return null;
@@ -378,7 +420,7 @@ export async function createUser(payload: {
   if (!supabase) {
     await seedMemoryAdmin();
     const user: StoredUser = {
-      id: `user-${memoryUsers.length + 1}-${email}`,
+      id: nextMemoryId('user'),
       email,
       username: email.split('@')[0],
       passwordHash,
