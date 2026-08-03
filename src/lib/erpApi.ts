@@ -12,6 +12,8 @@
 
 import 'server-only';
 
+import { buildStateFilter, normalizeState } from './states';
+
 const BASE_URL =
   process.env.AVANTE_API_URL || 'https://order.avantemedicals.com/API/api.php';
 
@@ -135,6 +137,26 @@ export async function fetchSales(
   throw new Error('Authentication retry exhausted');
 }
 
+/**
+ * Drop rows outside a user's permitted states.
+ *
+ * The ERP has no per-user scoping -- every call uses one service account and
+ * comes back with the whole country -- so this is where a restricted user's
+ * view is actually cut down. It has to run on the server: filtering in the
+ * browser leaves /api/<mode>/sales returning everything to anyone who asks.
+ *
+ * An empty or missing allow-list means unrestricted.
+ */
+export function filterRowsByState<T extends { state?: unknown }>(
+  rows: T[],
+  allowedStates: string[] | undefined | null,
+): T[] {
+  const allowed = buildStateFilter(allowedStates);
+  if (!allowed) return rows;
+
+  return rows.filter((row) => allowed.has(normalizeState(row.state)));
+}
+
 const num = (value: unknown): number => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -247,6 +269,7 @@ export async function getComparativeAnalysis(
   mode: Mode,
   start: Date,
   end: Date,
+  allowedStates?: string[] | null,
 ): Promise<{ rows: Array<SalesRow & { year: string }>; years: string[] }> {
   const rows: Array<SalesRow & { year: string }> = [];
   const years: string[] = [];
@@ -255,7 +278,10 @@ export async function getComparativeAnalysis(
     const windowStart = new Date(Math.max(start.getTime(), new Date(year, 0, 1).getTime()));
     const windowEnd = new Date(Math.min(end.getTime(), new Date(year, 11, 31).getTime()));
 
-    const yearRows = await fetchSales(mode, toApiDate(windowStart), toApiDate(windowEnd));
+    const yearRows = filterRowsByState(
+      await fetchSales(mode, toApiDate(windowStart), toApiDate(windowEnd)),
+      allowedStates,
+    );
 
     years.push(String(year));
     for (const row of yearRows) {
@@ -341,15 +367,22 @@ export async function getNonBillingDealers(
   mode: Mode,
   start: Date,
   end: Date,
+  allowedStates?: string[] | null,
 ): Promise<NonBillingDealer[]> {
   const dayMs = 24 * 60 * 60 * 1000;
   const previousEnd = new Date(start.getTime() - dayMs);
   const previousStart = new Date(previousEnd.getTime() - (end.getTime() - start.getTime()));
 
-  const [currentRows, previousRows] = await Promise.all([
+  const [allCurrentRows, allPreviousRows] = await Promise.all([
     fetchSales(mode, toApiDate(start), toApiDate(end)),
     fetchSales(mode, toApiDate(previousStart), toApiDate(previousEnd)),
   ]);
+
+  // Restricting both windows keeps out-of-scope dealers out of `declining`,
+  // which is also what stops the last-billing lookup below from reporting on
+  // them -- it only ever asks about dealers already in that set.
+  const currentRows = filterRowsByState(allCurrentRows, allowedStates);
+  const previousRows = filterRowsByState(allPreviousRows, allowedStates);
 
   const totalsByDealer = (rows: SalesRow[]) => {
     const totals = new Map<string, { sales: number; city: string; state: string }>();

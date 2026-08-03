@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { approveAccessRequest } from '@/lib/mockDatabase';
+import { approveAccessRequest } from '@/lib/userStore';
 
 export async function POST(
   request: NextRequest,

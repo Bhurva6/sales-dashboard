@@ -4,6 +4,7 @@ import React, { useState, FormEvent, Suspense } from 'react';
 import { useAuthStore } from '@/lib/store';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, UserPlus, Mail, Lock, User, MapPin } from 'lucide-react';
+import { INDIAN_STATES, toDisplayState } from '@/lib/states';
 
 function AuthPageContent() {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
@@ -21,16 +22,8 @@ function AuthPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const ALL_STATES = [
-    'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
-    'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand',
-    'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur',
-    'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab',
-    'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura',
-    'Uttar Pradesh', 'Uttarakhand', 'West Bengal'
-  ];
-
-  const filteredStates = ALL_STATES.filter(state =>
+  // Stored and sent in the ERP's own spelling (upper case); shown title-cased.
+  const filteredStates = INDIAN_STATES.filter(state =>
     state.toLowerCase().includes(stateSearchTerm.toLowerCase())
   );
 
@@ -52,11 +45,15 @@ function AuthPageContent() {
       const data = await response.json();
 
       if (response.ok) {
+        // Take the grant exactly as the server issued it. Falling back to
+        // "every state" when the list came back empty used to hand a
+        // misconfigured account the full country; an empty list now means
+        // unrestricted only for admins, and the API enforces that itself.
         setCredentials(
           data.user?.username || email,
           '',
           data.user?.role || 'user',
-          data.user?.allowedStates?.length ? data.user.allowedStates : ALL_STATES
+          data.user?.allowedStates ?? []
         );
 
         // Return the user to whatever they were trying to reach
@@ -89,8 +86,8 @@ function AuthPageContent() {
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long');
+    if (password.length < 8) {
+      setError('Password must be at least 8 characters long');
       return;
     }
 
@@ -287,7 +284,7 @@ function AuthPageContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-600"
-                  placeholder="Create a password (min. 6 characters)"
+                  placeholder="Create a password (min. 8 characters)"
                   required
                 />
               </div>
@@ -337,7 +334,7 @@ function AuthPageContent() {
                           }}
                           className="w-full text-left px-4 py-2 hover:bg-indigo-50 transition-colors text-sm"
                         >
-                          {state}
+                          {toDisplayState(state)}
                         </button>
                       ))}
                     </div>
@@ -351,7 +348,7 @@ function AuthPageContent() {
                       key={state}
                       className="bg-indigo-100 text-indigo-700 px-3 py-1 rounded-full text-sm flex items-center gap-2"
                     >
-                      {state}
+                      {toDisplayState(state)}
                       <button
                         type="button"
                         onClick={() => setSelectedStates(selectedStates.filter(s => s !== state))}
