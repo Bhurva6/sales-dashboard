@@ -74,7 +74,7 @@ To make it real:
 2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in Vercel.
 3. Connect the repository under Project Settings → Integrations → GitHub so
    migrations apply on push (see below).
-4. Bootstrap the first admin (see below).
+4. Change the seeded admin's password (see below).
 
 ## Migrations
 
@@ -98,11 +98,37 @@ depends on, merge the migration on its own first and the code afterwards.
 integration and the CLI read; most of it configures a local stack and is not
 used in production.
 
-## The first admin
+## The admin account
 
-No admin is seeded. A placeholder row with an unusable hash only looks like a
-working account, so bootstrapping is deliberate: sign up through `/login`, which
-writes a proper bcrypt hash, then promote that request in the SQL Editor.
+`20260803010000_seed_admin.sql` seeds one admin — username `u2vp8kb`, email
+`admin@example.com` — carrying the same password that used to be created in
+memory at boot, so the existing admin signs in unchanged.
+
+That password is committed to this repository in plaintext, which means anyone
+who can read the repository can sign in as this admin. **Change it.** Pick a
+new one, hash it, and update the row:
+
+```sh
+node -e "console.log(require('bcryptjs').hashSync('your new password', 10))"
+```
+
+```sql
+update public.users
+set password_hash = '<paste the hash>'
+where email = 'admin@example.com';
+```
+
+Rotating it this way needs no deploy and no code change. Do not put the new hash
+in a migration — migrations are recorded and never re-applied, so it would not
+take effect on this project anyway, and it would put the replacement somewhere
+just as public as the original.
+
+## Adding people
+
+Everyone else signs up through `/login` and is approved from the dashboard's
+Access Management screen, which grants exactly the states they asked for.
+
+To promote someone to admin, or to hand-build an account from a pending request:
 
 ```sql
 insert into public.users (email, username, password_hash, full_name, role, allowed_states)
@@ -112,8 +138,6 @@ where email = 'you@example.com';
 
 update public.access_requests set status = 'approved' where email = 'you@example.com';
 ```
-
-After that, approve everyone else from the dashboard's Access Management screen.
 
 ## Environment
 

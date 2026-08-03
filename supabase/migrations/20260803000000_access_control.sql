@@ -47,6 +47,5 @@ create index if not exists access_requests_status_idx
 alter table public.users           enable row level security;
 alter table public.access_requests enable row level security;
 
--- No admin is seeded here. A placeholder row with an unusable hash only looks
--- like a working account; bootstrapping the first admin is a deliberate step,
--- documented in docs/ACCESS_CONTROL.md.
+-- The admin account is seeded by the next migration, so this one stays pure
+-- DDL and can be read as the schema on its own.
