@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUsers, type User } from '@/lib/mockDatabase';
+import { verifyCredentials } from '@/lib/userStore';
 import {
   SESSION_COOKIE,
   createSessionToken,
   sessionCookieOptions,
 } from '@/lib/session';
+
+/** Same text for a missing account and a wrong password. */
+const INVALID = 'Invalid credentials. Please check your email/username and password.';
 
 export async function POST(request: NextRequest) {
   try {
@@ -18,25 +21,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Find user by email or username
-    const users = await getUsers();
-    const user = users.find(
-      (u: User) => u.email.toLowerCase() === email.toLowerCase() || u.username === email
-    );
+    // Password comparison happens inside the store; no hash reaches this file.
+    const user = await verifyCredentials(String(email), String(password));
 
     if (!user) {
-      return NextResponse.json(
-        { error: 'Invalid credentials. Please check your email/username and password.' },
-        { status: 401 }
-      );
-    }
-
-    // Verify password (in production, use bcrypt.compare)
-    if (user.password !== password) {
-      return NextResponse.json(
-        { error: 'Invalid credentials. Please check your email/username and password.' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: INVALID }, { status: 401 });
     }
 
     if (user.status !== 'active') {
@@ -47,7 +36,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Successful login. The signed cookie is what the middleware checks --
-    // client state alone would leave the API readable to anyone.
+    // client state alone would leave the API readable to anyone. The state
+    // grant is carried in the cookie so the data API can enforce it without a
+    // second lookup.
     const response = NextResponse.json({
       success: true,
       user: {
@@ -81,5 +72,3 @@ export async function POST(request: NextRequest) {
     );
   }
 }
-
-// NOTE: user creation helper moved to shared mockDatabase.ts

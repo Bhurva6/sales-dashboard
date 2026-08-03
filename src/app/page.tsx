@@ -283,7 +283,6 @@ export default function DashboardPage() {
     // Check if we need to apply filters
     const shouldFilterInnovative = dashboardMode === 'avante' && hideInnovative;
     const shouldFilterAvante = dashboardMode === 'iospl' && hideAvante;
-    const hasStateRestrictions = allowedStates && allowedStates.length > 0;
 
     if (shouldFilterInnovative) {
       console.log('🔍 Applying Innovative filter to Avante dashboard');
@@ -374,34 +373,12 @@ export default function DashboardPage() {
       filteredStats = { ...originalRawStats };
     }
 
-    // Apply state-based filtering if user has state restrictions
-    if (hasStateRestrictions) {
-      console.log('🔍 Applying state-based filter - allowedStates:', allowedStates);
-      
-      // Filter states to only allowed ones
-      filteredStates = filteredStates.filter(state => 
-        allowedStates.includes(state.state || '')
-      );
-
-      // Filter cities to only those in allowed states
-      filteredCities = filteredCities.filter(city => 
-        allowedStates.includes(city.state || '')
-      );
-
-      // Recalculate stats from filtered states/cities
-      const totalRevenue = filteredStates.reduce((sum, s) => sum + (s.total_sales || 0), 0);
-      const totalQuantity = filteredStates.reduce((sum, s) => sum + (s.total_quantity || 0), 0);
-      const totalDealerCount = new Set(filteredCities.map(c => c.city)).size; // Approx dealer count
-      
-      filteredStats = {
-        total_revenue: totalRevenue,
-        total_quantity: totalQuantity,
-        total_dealers: totalDealerCount,
-        total_products: filteredCategories.length
-      };
-      
-      console.log('✅ Applied state filter - states:', filteredStates.length, 'cities:', filteredCities.length);
-    }
+    // State restrictions are applied server-side, in /api/<mode>/<resource>,
+    // against the state grant carried on the session cookie. Everything that
+    // arrives here is already scoped to the signed-in user, so there is nothing
+    // left to filter -- and re-filtering here used to do damage: it compared
+    // title-cased grants against the ERP's upper-case names (so nothing ever
+    // matched) and rebuilt total_dealers from a count of cities.
 
     // Set all filtered data at once
     setRawDealerData(filteredDealers);
@@ -511,18 +488,19 @@ export default function DashboardPage() {
           const dealerResponse = await fetch(
             `${API_BASE}/api/${apiEndpoint}/dealer-performance?start_date=${formattedStartDate}&end_date=${formattedEndDate}`
           );
-          dealerPerf = await dealerResponse.json();
+          if (!dealerResponse.ok) {
+            throw new Error(`HTTP error! status: ${dealerResponse.status}`);
+          }
+          // An error body is an object, and everything downstream treats this
+          // as an array
+          const payload = await dealerResponse.json();
+          dealerPerf = Array.isArray(payload) ? payload : [];
           console.log('✅ Dealer data loaded:', dealerPerf.length, 'items');
         } catch (error) {
-          console.error('❌ Dealer API failed, using mock data:', error);
-          // Mock data for testing
-          dealerPerf = [
-            { dealer_name: 'Dealer A', total_sales: 1200000, total_quantity: 6000 },
-            { dealer_name: 'Dealer B', total_sales: 950000, total_quantity: 4750 },
-            { dealer_name: 'Dealer C', total_sales: 800000, total_quantity: 4000 },
-            { dealer_name: 'Dealer D', total_sales: 650000, total_quantity: 3250 },
-            { dealer_name: 'Dealer E', total_sales: 500000, total_quantity: 2500 }
-          ];
+          // Deliberately empty rather than sample dealers: invented revenue
+          // shown as real numbers is worse than an empty chart
+          console.error('❌ Dealer API failed:', error);
+          dealerPerf = [];
         }
         setRawDealerData(dealerPerf);
         setOriginalRawDealerData(dealerPerf);
@@ -537,6 +515,7 @@ export default function DashboardPage() {
             throw new Error(`HTTP error! status: ${stateResponse.status}`);
           }
           statePerf = await stateResponse.json();
+          if (!Array.isArray(statePerf)) statePerf = [];
           console.log('✅ State data loaded:', statePerf.length, 'items');
         } catch (error) {
           console.error('❌ State API failed:', error);
@@ -551,20 +530,16 @@ export default function DashboardPage() {
           const categoryResponse = await fetch(
             `${API_BASE}/api/${apiEndpoint}/category-performance?start_date=${formattedStartDate}&end_date=${formattedEndDate}`
           );
-          categoryPerf = await categoryResponse.json();
+          if (!categoryResponse.ok) {
+            throw new Error(`HTTP error! status: ${categoryResponse.status}`);
+          }
+          const payload = await categoryResponse.json();
+          categoryPerf = Array.isArray(payload) ? payload : [];
           console.log('✅ Category data loaded:', categoryPerf.length, 'items');
         } catch (error) {
-          console.error('❌ Category API failed, using mock data:', error);
-          // Mock data for testing
-          categoryPerf = [
-            { parent_category: 'Bone Screw', total_sales: 500000, total_quantity: 2500, product_name: 'Test Screw', dealer_name: 'Dealer A' },
-            { parent_category: 'Bone Plate', total_sales: 400000, total_quantity: 1800, product_name: 'Test Plate', dealer_name: 'Dealer A' },
-            { parent_category: 'Bone Nail', total_sales: 300000, total_quantity: 1200, product_name: 'Test Nail', dealer_name: 'Dealer B' },
-            { parent_category: 'Instruments', total_sales: 200000, total_quantity: 800, product_name: 'Test Instrument', dealer_name: 'Dealer B' },
-            { parent_category: 'General Instrument', total_sales: 100000, total_quantity: 400, product_name: 'Test General', dealer_name: 'Dealer C' },
-            { parent_category: 'Bone Screw', total_sales: 150000, total_quantity: 750, product_name: 'Test Screw', dealer_name: 'Dealer C' },
-            { parent_category: 'Bone Plate', total_sales: 250000, total_quantity: 1250, product_name: 'Test Plate', dealer_name: 'Dealer C' }
-          ];
+          // Empty, not sample categories -- see the dealer fetch above
+          console.error('❌ Category API failed:', error);
+          categoryPerf = [];
         }
         setRawCategoryData(categoryPerf);
         setOriginalRawCategoryData(categoryPerf);
@@ -579,6 +554,7 @@ export default function DashboardPage() {
             throw new Error(`HTTP error! status: ${cityResponse.status}`);
           }
           cityPerf = await cityResponse.json();
+          if (!Array.isArray(cityPerf)) cityPerf = [];
           console.log('✅ City data loaded:', cityPerf.length, 'items');
         } catch (error) {
           console.error('❌ City API failed:', error);
