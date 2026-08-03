@@ -1,7 +1,7 @@
 -- Dashboard accounts and access requests.
 --
--- Applied by .github/workflows/supabase-migrations.yml on push to main, or by
--- running that workflow manually. See docs/ACCESS_CONTROL.md.
+-- Applied by Supabase's GitHub integration when this lands on the production
+-- branch. See docs/ACCESS_CONTROL.md.
 --
 -- Only the server touches these tables, and it uses the service-role key, so
 -- RLS is enabled with no policies: anon and authenticated keys get nothing,
