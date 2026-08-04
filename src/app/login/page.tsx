@@ -124,8 +124,13 @@ function AuthPageContent() {
           setSuccess('');
         }, 3000);
       } else {
-        const errorData = await response.json();
-        setError(errorData.message || 'Sign up failed. Please try again.');
+        // The signup route returns `error`; `message` is what the admin routes
+        // use. Reading only `message` here meant every failure showed the same
+        // generic line, including ones the server had explained
+        const errorData = await response.json().catch(() => ({}));
+        setError(
+          errorData.error || errorData.message || 'Sign up failed. Please try again.',
+        );
       }
     } catch (err) {
       setError('Sign up failed. Please try again.');
